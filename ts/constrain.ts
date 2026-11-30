@@ -6482,6 +6482,7 @@ export class Connector extends Graphic {
             case 'magnet':
             case 'intersection':
                 this.connectionStyle = s
+                break
             default:
                 console.error(`Illegal connection style: "${s}"`)
         }
