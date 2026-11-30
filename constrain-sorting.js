@@ -8,7 +8,6 @@
 //   <script src="constrain-sorting.js"></script>
 //   ...
 //   with (new Constrain.Figure("canvas")) {
-//       freeze()  // must be called before sortingArray()
 //       const sa = sortingArray([5, 3, 8, 1, 9], { slideTime: 800 })
 //       align("center", "center", sa, canvasRect())
 //       // insertion sort:
@@ -48,6 +47,7 @@ class SortingArray extends Box {
     // height and the solver falls back to its default of 100.
     constructor(figure, values) {
         super(figure)
+        figure.ensureFrame()
         const f = figure
         const n = values.length
         const gap = f.getStyle('boxGap') || 3
@@ -64,7 +64,7 @@ class SortingArray extends Box {
         this.slideTime = f.getStyle('slideTime') || 800
 
         // Frame used to scope initial position constraints
-        const initial = f.currentFrame
+        const initial = f.currentFrame ?? f.Frames[0]
 
         this.slots = []
         const boxW = f.variable(),
@@ -88,7 +88,7 @@ class SortingArray extends Box {
         
         // Start offscreen with zero width
         this._sortedXConstraint = f.after(initial,
-            f.equal(this.sortedRect.x(), -1000))
+            f.equal(this.sortedRect.x(), -10000))
         this._sortedWConstraint = f.after(initial,
             f.equal(this.sortedRect.w(), 0))
         this.sortedEnd = 0 // exclusive: sorted region covers slots [0, sortedEnd)
@@ -513,7 +513,6 @@ class SortingArray extends Box {
 
 // Register the factory method on Figure.
 Figure.prototype.sortingArray = function(values) {
-    this.ensureFrame()
     return new SortingArray(this, values)
 }
 

@@ -13,18 +13,18 @@ Constrain.Trees = function() {
         // Add edge [n1, n2] at position i among the children of n1, or as the last child
         // if i is not specified.
         addEdge(n1, n2, i) {
-            if (i === undefined) {
-                this.edges.push([n1, n2])
-            } else {
+            let index = this.edges.length
+            if (i !== undefined) {
                 let seen = 0
                 for (let j = 0; j < this.edges.length; j++) {
-                    if (seen == i) {
-                        this.edges.splice(j, 0, [n1, n2])
+                    if (seen === i) {
+                        index = j
                         break
                     }
                     if (this.edges[j][0] == n1) seen++
                 }
             }
+            this.edges.splice(index, 0, [n1, n2])
             delete this.outgoing
             return this
         }
@@ -49,10 +49,11 @@ Constrain.Trees = function() {
                 let [src, dst] = edges[i]
                 if (src == n3 && dst == n4) {
                     edges.splice(i+1, 0, [n1, n2])
+                    delete this.outgoing
                     return
                 }
             }
-            console.error("failed to find an edge to insert before")
+            console.error("failed to find an edge to insert after")
         }
 
         // replace edge [n3, n4] with [n1, n2]
@@ -62,6 +63,7 @@ Constrain.Trees = function() {
                 let [src, dst] = edges[i]
                 if (src == n3 && dst == n4) {
                     edges[i] = [n1, n2]
+                    delete this.outgoing
                     return
                 }
             }
@@ -149,8 +151,8 @@ Constrain.Trees = function() {
             this.buildOutgoing()
             return this.outgoing.get(n) || []
         }
-        addEdges(...a) {
-            for (const e of a) this.addEdge(e)
+        addEdges(...edges) {
+            for (const [src, dst] of edges) this.addEdge(src, dst)
         }
         removeEdge(n1, n2) {
             const edges = this.edges
@@ -191,7 +193,7 @@ Constrain.Trees = function() {
         // Descendant node with value v or null if no such node exists.
         findNode(edges, v) {
             if (v == this.value) return this
-            const outgoing = edges.outgoing.get(this) || []
+            const outgoing = edges.getOutgoing(this)
             for (const c of outgoing) {
                 const result = c.findNode(edges, v)
                 if (result) return result
@@ -212,7 +214,11 @@ Constrain.Trees = function() {
     // A TreeStyle encapsulates choices about how trees are graphically rendered
     class TreeStyle {
         // Create a graphical object representing the tree node
-        drawNode(figure, obj) { return obj ? obj : figure.point() }
+        drawNode(figure, value) {
+            if (!value) return figure.point()
+            if (value instanceof Constrain.LayoutObject) return value
+            throw new TypeError("Tree values require a drawNode style that produces a layout object")
+        }
 
         // Create a graphical object representing the edge from node n1 to node n2
         drawEdge(figure, n1, n2) { return figure.connector(n1.gobj, n2.gobj) }
@@ -239,7 +245,8 @@ Constrain.Trees = function() {
         // instead.
         constructor(figure, style, root, ...children) {
             super(figure)
-            const frame = this.currentFrame = figure.currentFrame
+            figure.ensureFrame()
+            const frame = this.currentFrame = figure.currentFrame ?? figure.Frames[0]
             if (style) {
                 this.style = style
             } else {
@@ -292,21 +299,29 @@ Constrain.Trees = function() {
             edges.addEdge(n1, n2)
         }
         addConstraints(frame, ...constraints) {
-            const a = this.constraints.get(frame)
-            if (!a) this.constraints.set(frame, [])
-            this.constraints.push(...constraints)
+            const existing = this.constraints.get(frame)
+            if (existing) existing.push(...constraints)
+            else this.constraints.set(frame, constraints)
         }
         getFrameEdges(frame) {
-            return this.edges.get(frame) || this.getFrameEdges(this.figure.prevFrame(frame))
+            return this.frameValue(this.edges, frame)
         }
         getFrameRoot(frame) {
-            return this.roots.get(frame) || this.getFrameRoot(this.figure.prevFrame(frame))
+            return this.frameValue(this.roots, frame)
         }
-        getFramePos(frame,  node) {
-            const result = node.positions.get(frame) 
-            if (result) return result
-            const pf = this.figure.prevFrame(frame)
-            return pf && pf !== frame && this.getFramePos(this.figure.prevFrame(frame), node)
+        frameValue(values, frame) {
+            for (let current = frame; current; current = this.figure.prevFrame(current)) {
+                const value = values.get(current)
+                if (value !== undefined) return value
+            }
+            throw new RangeError("No tree configuration for " + frame)
+        }
+        getFramePos(frame, node) {
+            for (let current = frame; current; current = this.figure.prevFrame(current)) {
+                const position = node.positions.get(current)
+                if (position) return position
+            }
+            return null
         }
         // Set up the constraints and connectors for this node in the given frame,
         // assuming the specified edges exist in the frame.
@@ -400,9 +415,9 @@ Constrain.Trees = function() {
             if (!prevEdges) {
                 console.error("No tree configuration for previous frame")
             }
-            let parentNode
             const oldRoot = this.getFrameRoot(frame)
-            parentNode = prevEdges.getParentNode(node)
+            const parentNode = prevEdges.getParentNode(node)
+            if (!parentNode) return
             for (const e of prevEdges.getEdges()) {
                 let [src, dst] = e
                 if (src == parentNode && dst != node) {
@@ -503,7 +518,9 @@ Constrain.Trees = function() {
                   newEdges = new Edges(prevEdges),
                   parentNode = prevEdges.getParentNode(node),
                   children = prevEdges.getChildren(node)
-            newEdges.replaceEdge(parentNode, children[0], parentNode, node)
+            const child = children[0]
+            newEdges.replaceEdge(parentNode, child, parentNode, node)
+            newEdges.removeEdge(node, child)
             this.edges.set(frame, newEdges)
             if (!this.deferConstraints) this.frameConstraints(frame)
         }
@@ -523,7 +540,7 @@ Constrain.Trees = function() {
 
             // Now set up constraints for this frame
             const constraints = []
-            const edges = this.edges.get(frame)
+            const edges = this.getFrameEdges(frame)
             const root = this.getFrameRoot(frame),
                   lchild = edges.leftmostDescendant(root),
                   rchild = edges.rightmostDescendant(root)
@@ -548,7 +565,7 @@ Constrain.Trees = function() {
                 this.exclusiveAfters.add(a)
                 top = f.min(top, decoration.y0())
             }
-            const glue = this.style.glue(),
+            const glue = this.style.glue(f),
                   [ddescendants, depth] = edges.deepestDescendants(root)
 
             const deepest = []
@@ -562,7 +579,7 @@ Constrain.Trees = function() {
                             f.plus(c.positions.get(frame).y(), f.minus(c.gobj.y1(), c.gobj.target().y()))))
             })
             const prevFrame = this.figure.prevFrame(frame)
-            if (prevFrame) {
+            if (prevFrame && prevFrame.index >= this.currentFrame.index) {
                const [pddescendants, pdepth] = this.getFrameEdges(prevFrame)
                                                 .deepestDescendants(this.getFrameRoot(prevFrame))
                pddescendants.forEach(c =>  {
@@ -613,16 +630,16 @@ Constrain.Trees = function() {
     class TreeView {
         constructor(tree, frame) {
             this.tree = tree
-            this.frame = frame || tree.figure.currentFrame
+            this.frame = frame ?? tree.figure.currentFrame ?? tree.currentFrame
         }
         // Swap the position of the node with this value and that of its parent.
         swapNodeWithParent(value) {
-            this.tree.swapNodeWithParent(this.frame, this.tree.findNode(value))
+            this.tree.swapNodeWithParent(this.frame, this.requireNode(value))
         }
         // Perform a tree rotation to move the node with the specified value above
         // its current parent.
         rotateNodeWithParent(value) {
-            this.tree.rotateNodeWithParent(this.frame, this.tree.findNode(value))
+            this.tree.rotateNodeWithParent(this.frame, this.requireNode(value))
         }
         getEdges() {
             return this.tree.getFrameEdges(this.frame)
@@ -633,37 +650,41 @@ Constrain.Trees = function() {
         // is added as the last child.
         addLeaf(value, parentValue, position) {
             this.tree.addLeaf(this.frame, value,
-                              this.tree.findNode(parentValue), position)
+                              this.requireNode(parentValue), position)
         }
         // Remove the leaf node with this value.
         removeLeaf(value) {
-            const node = this.tree.findNode(value)
+            const node = this.requireNode(value)
             this.tree.removeLeaf(this.frame, node)
         }
         replaceLeaf(value1, value2) {
-            const node = this.tree.findNode(value1)
+            const node = this.requireNode(value1)
             const node2 = new Node(this.tree, value2)
             this.tree.removeLeaf(this.frame, node, node2)
         }
         spliceNode(value) {
-            const node = this.tree.findNode(value)
+            const node = this.requireNode(value)
             this.tree.spliceNode(this.frame, node)
         }
         rootGraphic() {
             return this.tree.getFrameRoot(this.frame).gobj
         }
         rootPosition() {
-            return this.tree.getFrameRoot(this.frame).positions(this.frame)
+            return this.tree.getFramePos(this.frame, this.tree.getFrameRoot(this.frame))
         }
         findNode(v) {
-            return this.tree.findNode(v)
+            return this.tree.getFrameRoot(this.frame).findNode(this.getEdges(), v)
         }
         findGraphic(v) {
-            return this.findNode(v).gobj
+            return this.requireNode(v).gobj
+        }
+        requireNode(value) {
+            const node = this.findNode(value)
+            if (!node) throw new RangeError("No node with value " + value + " in " + this.frame)
+            return node
         }
     }
     Constrain.Figure.prototype.tree = function(style, ...args) {
-        this.ensureFrame()
         return new AnimatedTree(this, style, ...args)
     }
     return {

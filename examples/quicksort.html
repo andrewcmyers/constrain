@@ -26,9 +26,13 @@
 </div>
 <canvas id="sort_canvas"></canvas>
 <p class="note">
-    Enter comma-separated numbers and click Sort to watch quicksort
-    animate. The leftmost element of each subarray is chosen as the pivot.
-    Click the arrow to step through, or let it auto-advance.
+    Enter comma-separated numbers and click Sort to watch quicksort animate.
+    The pivot (magenta) is the leftmost element of each subarray; the pointers
+    <i>i</i> (orange) and <i>j</i> (blue) sweep inward, swapping the elements
+    they find on the wrong side. Green marks the elements already known to
+    belong on that side. Neither inner scan tests whether its pointer is still
+    in bounds: the invariant guarantees a sentinel ahead of each pointer that
+    stops it. Click the arrow to step through, or let it auto-advance.
 </p>
 
 <script>
@@ -61,7 +65,8 @@ function runSort() {
         setStyle('partitionStroke', '#bbb')
         setStyle('partitionLineWidth', 2)
         setStyle('partitionPadding', 8)
-        setStyle('rightStroke', '#2070e0')
+        setStyle('iStroke', '#e07020')
+        setStyle('jStroke', '#2070e0')
         setStyle('pivotStroke', '#c04080')
 
         const m = margin(5)
@@ -73,94 +78,88 @@ function runSort() {
         sa.addRegion("leftDone")
         sa.addRegion("rightDone")
 
-        // Highlights: pivot (magenta), left pointer (orange), right pointer (blue)
+        // Highlights: the pivot value (magenta) and the two pointers i and j
         sa.addHighlight("pivot")
-        sa.addHighlight("left")
-        sa.addHighlight("right")
+        sa.addHighlight("i")
+        sa.addHighlight("j")
 
         align("LR", "center", sa, m)
 
-        // Quicksort with leftmost pivot
-        function qsort(lo, hi) {
-            if (lo >= hi) return
+        // Partition a[l..r) around the pivot value p = a[l], returning k with
+        // l < k < r and every element of a[l..k) at most every element of a[k..r).
+        //
+        // The invariant is that a[l..i) is at most p, a[j+1..r) is at least p,
+        // a[i] is at least p, a[j] is at most p, and l <= i <= j+1 <= r. It is
+        // what lets the scans below run without bounds checks: each one meets a
+        // value that stops it before its pointer can leave the subarray.
+        function partition(l, r) {
+            const p = sa.valueAt(l)
+            let i = l, j = r - 1
+            // Where the pivot value currently sits; the swaps move it around.
+            let pivotSlot = l
 
-            sa.setRegion("partition", lo, hi)
-
-            const pivot = sa.valueAt(lo)
-            let i = lo + 1, j = hi
-
-            // Highlight pivot and show initial pointer positions
-            sa.moveHighlight("pivot", lo)
-            sa.moveHighlight("left", i)
-            sa.moveHighlight("right", j)
+            sa.moveHighlight("pivot", pivotSlot)
+            sa.moveHighlight("i", i)
+            sa.moveHighlight("j", j)
             sa.step({ autoAdvance: false })
 
-            while (i <= j) {
-                // Scan left pointer rightward
-                while (i <= j && sa.valueAt(i) <= pivot) {
-                    i++
-                    if (i <= j) {
-                        sa.moveHighlight("left", i)
-                        sa.setRegion("leftDone", lo + 1, i - 1)
-                        sa.step()
-                    }
-                }
-                if (i > j) {
-                    sa.setRegion("leftDone", lo + 1, i - 1)
-                    sa.step()
-                    break
-                }
-
-                // Scan right pointer leftward
-                while (i <= j && sa.valueAt(j) > pivot) {
-                    j--
-                    if (i <= j) {
-                        sa.moveHighlight("right", j)
-                        sa.setRegion("rightDone", j + 1, hi)
-                        sa.step()
-                    }
-                }
-                if (i > j) {
-                    sa.setRegion("rightDone", j + 1, hi)
-                    sa.step()
-                    break
-                }
-
-                // Swap and move pointers inward
-                if (i < j) {
-                    sa.swap(i, j)
-                    i++
-                    j--
-                    if (i <= j) {
-                        sa.moveHighlight("left", i)
-                        sa.moveHighlight("right", j)
-                        sa.setRegion("leftDone", lo + 1, i - 1)
-                        sa.setRegion("rightDone", j + 1, hi)
-                        sa.step()
-                    }
-                } else {
-                    break
-                }
-            }
-
-            // Place pivot: swap with position j
-            sa.hideHighlight("pivot")
-            sa.hideHighlight("left")
-            sa.hideHighlight("right")
-            sa.hideRegion("leftDone")
-            sa.hideRegion("rightDone")
-            if (j > lo) {
-                sa.swap(lo, j)
-            } else {
+            // The pivot is not greater than itself, so a[l] stops this scan.
+            while (sa.valueAt(j) > p) {
+                j--
+                sa.moveHighlight("j", j)
+                sa.setRegion("rightDone", j + 1, r - 1)
                 sa.step()
             }
 
-            // Recurse (child calls overwrite the partition region directly)
-            qsort(lo, j - 1)
-            qsort(j + 1, hi)
+            while (i < j) {
+                sa.swap(i, j)
+                if (pivotSlot === i) pivotSlot = j
+                else if (pivotSlot === j) pivotSlot = i
+                sa.moveHighlight("pivot", pivotSlot)
+                // Each value swapped across is now on its own side of the
+                // pivot, and is the sentinel that stops the other pointer.
+                sa.setRegion("leftDone", l, i)
+                sa.setRegion("rightDone", j, r - 1)
+                sa.step()
+
+                do {
+                    i++
+                    sa.moveHighlight("i", i)
+                    sa.setRegion("leftDone", l, i - 1)
+                    sa.step()
+                } while (sa.valueAt(i) < p)
+
+                do {
+                    j--
+                    sa.moveHighlight("j", j)
+                    sa.setRegion("rightDone", j + 1, r - 1)
+                    sa.step()
+                } while (sa.valueAt(j) > p)
+            }
+
+            return j + 1
         }
 
-        qsort(0, n - 1)
+        // Sort a[l..r).
+        function qsort(l, r) {
+            if (l >= r - 1) return // 0 or 1 elements are already sorted
+
+            sa.setRegion("partition", l, r - 1)
+            const k = partition(l, r)
+
+            sa.hideHighlight("pivot")
+            sa.hideHighlight("i")
+            sa.hideHighlight("j")
+            sa.hideRegion("leftDone")
+            sa.hideRegion("rightDone")
+            sa.step()
+
+            // Child calls overwrite the partition region directly.
+            qsort(l, k)
+            qsort(k, r)
+        }
+
+        qsort(0, n)
         sa.finish()
 
         align("right", "bottom", advanceButton(), m.inset(5))

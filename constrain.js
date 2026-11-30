@@ -26,7 +26,7 @@ const USE_BACKPROPAGATION = true,
 const DEBUG = false, DEBUG_GROUPS = false, DEBUG_CONSTRAINTS = false,
       REPORT_UNSOLVED_CONSTRAINTS = false, CHECK_NAN = false,
       DEBUG_TWEENING = false, DEBUG_LM = false
-const REPORT_PERFORMANCE = false
+let REPORT_PERFORMANCE = false
 
 const NUMBER = "number", FUNCTION = "function", OBJECT_STR = "object", STRING_STR = "string"
 
@@ -79,7 +79,7 @@ const defaultMinimizationOptions = {
     LBFGS_M : 10,
 }
 
-const {gradient, dot, sub, add, tensor, div, sqrt, mul, transpose, all, isFinite, neg} = numeric
+const {dot, sub, add, tensor, div, sqrt, mul, transpose, all, isFinite, neg} = numeric
 
 function wrongSizedInvHessian(algorithm, nvars, invHessian) {
   switch (algorithm) {
@@ -430,7 +430,7 @@ class Figure {
             }
         })
         for (const [expr, callback] of this.outputs) {
-            expr.variables().forEach(checkIfNeeded)
+            exprVariables(expr).forEach(checkIfNeeded)
         }
         if (!component) {
             this.stageVariables = solvedVariables
@@ -1194,7 +1194,7 @@ class Figure {
             }
         }
         function nextSolveTime(t) {
-            const result = Math.min(1, t + TARGET_TWEEN_FRAMES * figure.avgSolveTime/frameLength)
+            let result = Math.min(1, t + TARGET_TWEEN_FRAMES * figure.avgSolveTime/frameLength)
             const eof = figure.startRealTime + frameLength
             if (result > eof - frameInterval) result = 1
             // console.log("next solve time for " + t + " is " + result)
@@ -1516,7 +1516,7 @@ class Figure {
 
     // throw away solved positions of all variables
     resetVariables() {
-        for (const v of figure.Variables) {
+        for (const v of this.Variables) {
             delete v.renderValue
             delete v.solutionValue
         }
@@ -1834,7 +1834,7 @@ class Figure {
         return this.fontSizeToPixels(fontSize)
     }
     // Convert a font size specification to figure pixels
-    fontSizeToPixels(fontSize) {
+    fontSizeToPixels(fontSize, parentFontSize = Figure_defaults.FONT_SIZE) {
         const ty = typeof fontSize
         if (ty === NUMBER) return fontSize
         if (fontSize instanceof Expression) return evaluate(fontSize)
@@ -1904,7 +1904,7 @@ class Figure {
         if (e.length == 2) return new NearZero(this, new Minus(e[0], e[1]), cost)
         const a = []
         for (let i = 1; i < e.length; i++) {
-            a.push(new NearZero(this, new Minus(e[0], e[i])), cost)
+            a.push(new NearZero(this, new Minus(e[0], e[i]), cost))
         }
         return new ConstraintGroup(this, a)
     }
@@ -2219,7 +2219,7 @@ class Figure {
         if (typeof unit == STRING_STR) {
             switch (unit) {
                 case "canvas": multiplier = this.canvasRect().w(); break;
-                case "em": multiplier = this.getFontSize(); break;
+                case "em": multiplier = this.fontSizePixels(this.style); break;
                 default:
                     console.error("Unrecognized unit: " + unit);
                     break;
@@ -2237,7 +2237,7 @@ class Figure {
         if (typeof unit == STRING_STR) {
             switch (unit) {
                 case "canvas": multiplier = this.canvasRect().h(); break;
-                case "em": multiplier = this.getFontSize(); break;
+                case "em": multiplier = this.fontSizePixels(this.style); break;
                 default:
                     console.error("Unrecognized unit: " + unit);
                     break;
@@ -2268,7 +2268,7 @@ class Figure {
         const fig = this
         return new ComputedText(() =>
                         fig.currentValuation
-                            ?  createText(fig.evaluate(e).toFixed(digits))
+                            ?  createText(evaluate(e).toFixed(digits))
                             :  createText("###"))
     }
     fontName(name, ...t) {
@@ -2596,7 +2596,7 @@ function abs(x) {
 }
 
 function isFigure(figure) {
-    return (figure.connector !== undefined)
+    return figure != null && typeof figure.connector === "function"
 }
 
 // A callback that the solver will invoke if registered via Figure.registerCallback()
@@ -2713,10 +2713,11 @@ function uncmin(algorithm, fg, x0, callback, options) {
     const tol = Math.max(options.tol || 1e-8, numeric.epsilon),
           maxit = options.maxIterations || 1000
 
-    const gradient = x => gradient(fg, x)
+    const gradient = x => numeric.gradient(v => fg(v), x)
     x0 = numeric.clone(x0)
     const n = x0.length
     let [f0, g0] = fg(x0, true)
+    if (g0 === undefined) g0 = gradient(x0)
     let f1, g1, df0
     if (isNaN(f0))
         throw new Error('uncmin: f(x0) is a NaN!')
@@ -2848,9 +2849,10 @@ function uncmin(algorithm, fg, x0, callback, options) {
             case UNCMIN_DFP: {
                 y = sub(g1, g0)
                 const ys = dot(y, s)
-                const yHy = dot(y, Hy),
+                const Hy = dot(H1, y),
+                    yHy = dot(y, Hy),
                     t1 = mul(tensor(Hy, Hy), -1/yHy),
-                    t2 = mul(ys, tensor(s,s))
+                    t2 = mul(1/ys, tensor(s,s))
                 H1 = add(add(H1, t1), t2)
             }
             break
@@ -3397,8 +3399,8 @@ function statistics() {
 function exprVariables(e) {
     if (e === undefined)
         console.error("undefined expr")
-    if (e.cachedVariables) return e.cachedVariables
     if (typeof e === NUMBER || Array.isArray(e)) return new Set()
+    if (e.cachedVariables) return e.cachedVariables
     if (!e.variables)
         console.error("no variables method")
     e.cachedVariables = e.variables()
@@ -4291,6 +4293,8 @@ class TemporalFilter extends Temporal {
     uc() { return this.obj.uc() }
     cl() { return this.obj.cl() }
     center() { return this.obj.center() }
+    target() { return this.obj.target() }
+    intersectionPt(x, y, valuation) { return this.obj.intersectionPt(x, y, valuation) }
     render() {
         this.obj.renderIfVisible()
     }
@@ -4949,7 +4953,7 @@ class Graphic extends Box {
     }
     setFont(f) {
         if (!this.text) console.error("This object does not contain text")
-        this.text.setFont(f)
+        else this.text.setFont(f)
         return this
     }
     // Set font size
@@ -6079,7 +6083,7 @@ class Connector extends Graphic {
         }
     }
     insert(object, pos) {
-        objects = object.slice(0, pos).concat([object]).concat(object.slice(pos))
+        this.objects.splice(pos, 0, object)
     }
     addLabel(obj, pos, offset, margin) {
         if (arguments.length == 1 && obj instanceof LineLabel) { // backward compat
@@ -6351,12 +6355,12 @@ class Label extends Graphic {
         const style = this.style = new Context(figure.currentStyle())
         if (fontSize) style.set('fontSize', fontSize)
         if (fontName) style.set('fontName', fontName)
-        if (text.layout) {
-            this.text = new ContainedText(figure, text).setInset(0)
+        if (text instanceof ContainedText || text.layout) {
+            this.text = text instanceof ContainedText ? text : new ContainedText(figure, text).setInset(0)
             this.font = new Font(figure, style)
             if (fillStyle != null) {
                 this.fillStyle = fillStyle
-                text.setTextStyle(fillStyle)
+                this.text.setTextStyle(fillStyle)
             } else {
                 this.fillStyle = style.get('textStyle')
             }
@@ -6376,7 +6380,7 @@ class Label extends Graphic {
             if (!this.hasOwnProperty('computedWidth')) this.computeWidth(figure.ctx)
             return this.computedWidth
         }
-        this.h = function() { return this.font.getSize() }
+        this.h = function() { return figure.fontSizeToPixels(this.font.getSize()) }
         this.variables = function() { return new Set([this.x_,this.y_]) }
     }
     installFont() {
@@ -6462,6 +6466,17 @@ class Label extends Graphic {
         return this
     }
 
+    // Set the font name, size, and style from the font f
+    setFont(f) {
+        if (f.getName()) this.style.set('fontName', f.getName())
+        if (f.getSize()) this.style.set('fontSize', f.getSize())
+        if (f.getStyle()) this.style.set('fontStyle', f.getStyle())
+        this.font = new Font(this.figure, this.style)
+        if (this.text instanceof ContainedText) this.text.setFont(f)
+        delete this.computedWidth
+        return this
+    }
+
     // set text color etc.
     setTextStyle(s) {
         this.style.set('fillStyle', s)
@@ -6487,7 +6502,7 @@ class LineLabel {
         this.figure = figure
         this.text = text // may be a Graphic or a string
         this.position = position
-        this.offset = offset == undefined ? figure.getFontSize() : offset
+        this.offset = offset == undefined ? figure.fontSizePixels(figure.currentStyle()) : offset
         this.strokeStyle = null
         this.textStyle = figure.getTextStyle() || "black"
         this.margin = margin
@@ -6500,7 +6515,7 @@ class LineLabel {
             this.computedWidth = evaluate(this.text.w())
         } else if (typeof this.text == STRING_STR) {
             this.font.setContextFont(ctx)
-            this.computedHeight = this.font.getSize()
+            this.computedHeight = this.figure.fontSizeToPixels(this.font.getSize())
             this.computedWidth = ctx.measureText(this.text).width
         } else {
             let [w, h] = this.text.minimumSize()
@@ -6621,6 +6636,14 @@ class ContainedText {
         this.style.set('fontStyle', s)
         return this
     }
+    // Set the font name, size, and style from the font f
+    setFont(f) {
+        if (f.getName()) this.style.set('fontName', f.getName())
+        if (f.getSize()) this.style.set('fontSize', f.getSize())
+        if (f.getStyle()) this.style.set('fontStyle', f.getStyle())
+        this.font = new Font(this.figure, this.style)
+        return this
+    }
     setTextStyle(s) {
         this.style.set('textStyle', s)
         return this
@@ -6646,7 +6669,7 @@ class ContainedText {
                         ['verticalAlign', 'center'],
                         ['baseline', 0]])
         const ls = this.style.get('lineSpacing'),
-              lineSpacing = this.font.getSize() * (ls == NUMBER ? ls : 1),
+              lineSpacing = this.figure.fontSizeToPixels(this.font.getSize()) * (typeof ls === NUMBER ? ls : 1),
               layout = findLayout(this.figure, [{item: this.text, context: tc}], 1,
                     0, 0, 0, Figure_defaults.LARGE_SPAN, Figure_defaults.LARGE_SPAN)
 
@@ -7179,7 +7202,7 @@ class SuperscriptText extends ContextTransformer {
         const baseline = tc.get("baseline") || 0,
               figure = tc.get("figure"),
               font = new Font(figure, tc),
-              fontSize = tc.get("fontSize") || Figure_defaults.FONT_SIZE,
+              fontSize = figure.fontSizePixels(tc),
               scriptSize = tc.get("scriptSize") || Figure_defaults.SCRIPTSIZE,
               superscriptOffset = tc.get("superscriptOffset") ||
                                   Figure_defaults.SUPERSCRIPT_OFFSET
@@ -7194,7 +7217,7 @@ class SubscriptText extends ContextTransformer {
         const baseline = tc.get("baseline") || 0,
               figure = tc.get("figure"),
               font = new Font(figure, tc),
-              fontSize = tc.get("fontSize") || Figure_defaults.FONT_SIZE,
+              fontSize = figure.fontSizePixels(tc),
               scriptSize = tc.get("scriptSize") || Figure_defaults.SCRIPTSIZE,
               subscriptOffset = tc.get("subscriptOffset") ||
                                 Figure_defaults.SUBSCRIPT_OFFSET

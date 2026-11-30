@@ -251,38 +251,40 @@ function colorToRGB(s) {
 const RASTER_OVERSAMPLING = 4
 
 /** Draw img into an offscreen canvas of at least w x h pixels, so that it can be
- *  added to a PDF as a bitmap. Returns null if the image has not loaded yet. */
+ *  added to a PDF as a bitmap. Returns null if rasterization is unavailable. */
 function rasterize(img, w, h) {
     if (!img.complete || !img.naturalWidth) return null
     let canvas = img.rasterized
-    if (!canvas || canvas.width < w) {
+    if (!canvas || canvas.width < w || canvas.height < h) {
         canvas = document.createElement("canvas")
         canvas.width = Math.max(1, Math.ceil(w))
         canvas.height = Math.max(1, Math.ceil(h))
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height)
+        const ctx = canvas.getContext("2d")
+        if (!ctx) return null
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
         img.rasterized = canvas
     }
     return canvas
 }
 
-// Drawing operations that must happen after the figure has been rendered, because
-// they are asynchronous. Set up by PrintJob.print().
-let deferred = []
-
-function override_jsPDF(jspdf, ctx, figure) {
-    const prototype = jspdf.context2d.constructor.prototype,
-        Point = jspdf.internal.Point
+// Install drawing adapters on this document's context so concurrent exports
+// each retain their own PDF document and SVG drawing queue.
+function override_jsPDF(jspdf, ctx, figure, deferred) {
+    const context = jspdf.context2d,
+        Point = jspdf.internal.Point,
+        drawBitmap = context.drawImage
 
     // Allow recognizing special contexts
-    prototype.printMedia = true
+    context.printMedia = true
 
     // setLineDash() is not implemented correctly by jsPDF.Context2d
-    prototype.setLineDash = function(pattern) {
-        this.ctx.lineDash = pattern
-        jspdf.setLineDashPattern(pattern.map(x => x * figure.scale))
+    context.setLineDash = function(pattern) {
+        const dash = Array.from(pattern)
+        this.ctx.lineDash = dash
+        jspdf.setLineDashPattern(dash.map(x => x * figure.scale))
     }
     // getLineDash() is not implemented by jsPDF.context2d
-    prototype.getLineDash = function() {
+    context.getLineDash = function() {
         const r = this.ctx.lineDash
         if (!r) return []
         if (r.length % 2 == 0) return r
@@ -290,13 +292,13 @@ function override_jsPDF(jspdf, ctx, figure) {
     }
 
     // Need to use original context to make text measurements correct
-    prototype.measureText = function(s) {
+    context.measureText = function(s) {
         ctx.font = this.font
         return ctx.measureText(s)
     }
     // Remove extra path segment that Context2d.closePath() adds for
     // some reason.
-    prototype.closePath = function() {
+    context.closePath = function() {
         let pathBegin = new Point(0, 0)
         for (let i = this.path.length - 1; i >= 0; i--) {
         if (this.path[i].type === "begin") {
@@ -314,7 +316,7 @@ function override_jsPDF(jspdf, ctx, figure) {
         this.path.push({ type: "close" })
         this.ctx.lastPoint = new Point(pathBegin.x, pathBegin.y)
     }
-    prototype.rect = function(x, y, w, h) {
+    context.rect = function(x, y, w, h) {
         if (isNaN(x) || isNaN(y) || isNaN(w) || isNaN(h)) {
         console.error("jsPDF.context2d.rect: Invalid arguments", arguments)
         throw new Error("Invalid arguments passed to jsPDF.context2d.rect")
@@ -325,7 +327,7 @@ function override_jsPDF(jspdf, ctx, figure) {
         this.lineTo(x, y + h)
         this.closePath()
     }
-    prototype.clip = function(rule) {
+    context.clip = function(rule) {
         jspdf.clip(rule)
     }
     // jsPDF has no SVG decoder, so drawImage() reports images like the ones
@@ -334,11 +336,10 @@ function override_jsPDF(jspdf, ctx, figure) {
     // renders them as vector graphics. svg2pdf draws into the jsPDF document
     // directly rather than through the 2D context, and it is asynchronous, so
     // the drawing is deferred until the rest of the figure has been rendered.
-    if (!prototype.drawBitmap) prototype.drawBitmap = prototype.drawImage
-    prototype.drawImage = function(img, x, y, w, h) {
+    context.drawImage = function(img, x, y, w, h) {
         const svg = img && img.svgSource
         if (!svg || arguments.length != 5)
-            return prototype.drawBitmap.apply(this, arguments)
+            return drawBitmap.apply(this, arguments)
         // Convert to PDF coordinates: svg2pdf does not see the 2D context transform.
         const m = this.ctx.transform,
               px = m.sx * x + m.shx * y + m.tx,
@@ -351,7 +352,7 @@ function override_jsPDF(jspdf, ctx, figure) {
         }
         // Without svg2pdf.js, settle for embedding the image as a bitmap.
         const raster = rasterize(img, pw * RASTER_OVERSAMPLING, ph * RASTER_OVERSAMPLING)
-        if (raster) return prototype.drawBitmap.call(this, raster, x, y, w, h)
+        if (raster) return drawBitmap.call(this, raster, x, y, w, h)
         console.error("Constrain: cannot draw SVG images (such as MathJax math) into PDF." +
             " Load the svg2pdf.js plugin for jsPDF to get vector output.")
     }
@@ -388,22 +389,21 @@ class PrintJob {
         for (let [filename, family, variant, fontWeight, encoding] of this.fonts) {
             output.addFont(filename, family, variant, fontWeight, encoding)
         }
-        const pc = output.context2d
-        deferred = []
-        override_jsPDF(output, save_ctx, figure)
-        figure.ctx = pc
+        const deferred = []
+        override_jsPDF(output, save_ctx, figure, deferred)
+        figure.ctx = output.context2d
 
         try {
             figure.renderFrame(false)
-            // Deferred SVG drawing lands on top of the rest of the figure.
-            output.setPage(1)
-            for (const draw of deferred) await draw()
-            output.save("constrain-figure.pdf")
         } finally {
-            deferred = []
             figure.ctx = save_ctx
             figure.renderFrame(false)
         }
+
+        // Deferred SVG drawing lands on top of the rest of the figure.
+        output.setPage(1)
+        for (const draw of deferred) await draw()
+        output.save("constrain-figure.pdf")
     }
 }
 
@@ -414,12 +414,12 @@ class PrintButton extends Constrain.Button {
         this.printJob = new PrintJob(figure)
     }
     render() {
-        const figure = this.figure, ctx = figure.ctx, valuation = figure.currentValuation
+        const ctx = this.figure.ctx
         if (ctx.printMedia) return
         const s = this.size
         ctx.beginPath()
-        const x = Constrain.evaluate(this.x(), valuation),
-              y = Constrain.evaluate(this.y(), valuation)
+        const x = Constrain.evaluate(this.x()),
+              y = Constrain.evaluate(this.y())
         ctx.save()
         ctx.translate(x - s * 0.5, y - s*0.3)
         Constrain.Paths.roundedRect(ctx, 0, s, 0, s*0.8, s*0.1)

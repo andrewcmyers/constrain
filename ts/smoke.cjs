@@ -1,0 +1,87 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const vm = require('node:vm')
+const path = require('node:path')
+
+const root = path.resolve(__dirname, '..')
+const original = path.join(root, 'constrain.js')
+const compiled = path.join(__dirname, 'dist', 'constrain.js')
+const read = filename => fs.readFileSync(filename, 'utf8')
+function run(core, checkPortRegressions = false) {
+    const calls = []
+    const context = new Proxy({
+        measureText: text => ({width: String(text).length * 6}),
+    }, {
+        get(target, key) {
+            if (key in target) return target[key]
+            return (...args) => calls.push([key, ...args])
+        },
+    })
+    class Canvas {
+        id = 'figure'
+        style = {}
+        getContext() { return context }
+        addEventListener() {}
+        getBoundingClientRect() { return {width: 300, height: 200, left: 0, top: 0} }
+    }
+    const canvas = new Canvas()
+    const sandbox = vm.createContext({
+        console,
+        HTMLCanvasElement: Canvas,
+        document: {getElementById: name => name === canvas.id ? canvas : null},
+        setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
+        window: {
+            getComputedStyle: () => ({backgroundColor: '#fff'}),
+            addEventListener() {},
+
+            innerWidth: 300, visualViewport: {width: 300},
+        },
+    })
+    vm.runInContext(read(path.join(root, 'numeric-1.2.6.js')), sandbox)
+    vm.runInContext(read(core), sandbox)
+    const publicKeys = Object.keys(sandbox.Constrain).sort()
+    vm.runInContext(read(path.join(root, 'constrain-graph.js')), sandbox)
+    const results = vm.runInContext(`
+        const f = new Constrain.Figure("figure")
+        const [first, second] = f.addFrame("first", "second")
+        const box = f.square("red").setW(20).at(45, 60)
+        f.label("Hello").at(120, 90)
+        const end = f.point(85, 105)
+        f.line(box.center(), end).setEndArrow("arrow").addLabel("edge")
+        f.after(second, f.equal(box.w(), 20))
+        const g = f.makeGraph()
+        const hasGraph = g instanceof Constrain.Graph
+        let x
+        f.output(box.x(), value => { x = value })
+        f.start()
+        f.renderFrame(false)
+        const before = [x, Constrain.evaluate(box.y()), Constrain.evaluate(box.w())]
+        f.currentFrame = second
+        f.renderFrame(false)
+        JSON.stringify({
+            before,
+            after: [x, Constrain.evaluate(box.y()), Constrain.evaluate(box.w())],
+            hasGraph, frames: [first.name, second.name],
+            gradients: Constrain.evaluate(new Constrain.Times(3, 4), [0], true)
+        })
+    `, sandbox)
+    if (checkPortRegressions) {
+        const solution = vm.runInContext(`
+            Constrain.uncmin(Constrain.UNCMIN_BFGS, ([x], doGrad) => {
+                const loss = (x - 3) ** 2
+                return doGrad ? [loss, undefined] : loss
+            }, [0]).solution[0]
+        `, sandbox)
+        assert.ok(Math.abs(solution - 3) < 1e-6)
+        const labelHeight = vm.runInContext('Constrain.evaluate(f.label("Scaled", "14px").h())', sandbox)
+        assert.equal(labelHeight, 14)
+    }
+    return {publicKeys, results: JSON.parse(results), calls: JSON.parse(JSON.stringify(calls))}
+}
+const oldRun = run(original)
+const typedRun = run(compiled, true)
+assert.deepEqual(typedRun.publicKeys, oldRun.publicKeys)
+assert.deepEqual(typedRun.results, oldRun.results)
+assert.deepEqual(typedRun.calls, oldRun.calls)
+assert.deepEqual(typedRun.results.before, [45, 60, 20])
+console.log('Browser globals, solver results, canvas drawing calls, frame filters, and graph loading match.')
