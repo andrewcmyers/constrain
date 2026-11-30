@@ -214,8 +214,8 @@ class Figure {
 
         this.ctx.setTransform(scale * this.zoom, 0, 0, scale * this.zoom, 0, 0)
 
-        if (this.browserZoom) {
-            setInterval(() => {
+        if (this.browserZoom && this.zoomTimer === undefined) { // only one zoom checker per figure
+            this.zoomTimer = setInterval(() => {
                 const newZoom = (window.innerWidth/window.visualViewport.width)
                 if (newZoom != this.browserZoom) {
                     this.browserZoom = newZoom
@@ -964,6 +964,11 @@ class Figure {
                     expr.clearCache()
                 }
             }
+            // No expression depending on v has a cached result now. Each expression
+            // re-registers itself (recordCache) when it next caches a result, so the set
+            // can be emptied. This keeps transient expressions (e.g., ones built
+            // during rendering) from accumulating here forever.
+            v.dependents.clear()
         }
     }
 
@@ -4308,7 +4313,9 @@ class TemporalFilter extends Temporal {
     cl() { return this.obj.cl() }
     center() { return this.obj.center() }
     target() { return this.obj.target() }
-    intersectionPt(x, y, valuation) { return this.obj.intersectionPt(x, y, valuation) }
+    intersectionPt(x, y, valuation, exprs) { return this.obj.intersectionPt(x, y, valuation, exprs) }
+    intersectionExprs() { return this.obj.intersectionExprs() }
+    connectionPts() { return this.obj.connectionPts() }
     render() {
         this.obj.renderIfVisible()
     }
@@ -4326,8 +4333,8 @@ class TemporalFilter extends Temporal {
     installHolder(figure, holder, child) {
         this.obj.installHolder(figure, holder, child)
     }
-    bestMagnetPt(px, py, valuation) {
-        return this.obj.bestMagnetPt(px, py, valuation)
+    bestMagnetPt(px, py, valuation, pts) {
+        return this.obj.bestMagnetPt(px, py, valuation, pts)
     }
     backprop(valuation) { this.obj.backprop(valuation) }
     addToTask(task) { this.obj.addToTask(task) }
@@ -4631,9 +4638,13 @@ class LayoutObject extends Expression {
                 new Point(this.x(), this.y1())
                ]
     }
-    bestMagnetPt(px, py, valuation) {
+    // Return the connection point (see connectionPts()) best suited for a line
+    // coming from (px, py). Callers that do this repeatedly, such as
+    // Connector.render, can build pts = this.connectionPts() once and pass it in,
+    // instead of constructing new expressions on every call.
+    bestMagnetPt(px, py, valuation, pts = this.connectionPts()) {
         let [x,y] = evaluate([this.x(), this.y()])
-        const scs = evaluate(this.connectionPts()),
+        const scs = evaluate(pts),
               scdirs = scs.map(p => {
                                   const [sx,sy] = p,
                                         nm = norm2d(sx - x, sy - y)
@@ -4648,12 +4659,19 @@ class LayoutObject extends Expression {
         }
         return best
     }
+    // The expressions intersectionPt() needs: the target point and the bounds,
+    // as [target x, target y, x0, y0, x1, y1].
+    intersectionExprs() {
+        const t = this.target()
+        return [t.x(), t.y(), this.x0(), this.y0(), this.x1(), this.y1()]
+    }
     // Return the intersection of the line from (x,y) to this
-    // shape with the shape's boundary, as an array [x, y]
-    intersectionPt(x, y, valuation) {
-        let [xc, yc] = evaluate([this.target().x(), this.target().y()])
-        let [x0, y0, x1, y1] = evaluate([this.x0(), this.y0(),
-                                         this.x1(), this.y1()], valuation)
+    // shape with the shape's boundary, as an array [x, y]. Callers that do this
+    // repeatedly, such as Connector.render, can build exprs = this.intersectionExprs()
+    // once and pass it in, instead of constructing new expressions on every call.
+    intersectionPt(x, y, valuation, exprs = this.intersectionExprs()) {
+        let [xc, yc] = evaluate(exprs.slice(0, 2))
+        let [x0, y0, x1, y1] = evaluate(exprs.slice(2), valuation)
         if (Math.abs(x - xc) < TINY) {
             return [x, (y < yc) ? y0 : y1]
         }
@@ -5250,13 +5268,12 @@ class Rectangle extends Graphic {
         this.cornerRadius = legalExpr(r)
         return this
     }
-    intersectionPt(px, py, valuation) {
-        let result = super.intersectionPt(px, py, valuation)
+    intersectionPt(px, py, valuation, exprs = this.intersectionExprs()) {
+        let result = super.intersectionPt(px, py, valuation, exprs)
         const r = evaluate(this.cornerRadius)
         if (r === 0) return result
         const [x, y] = result
-        const [x0, y0, x1, y1] = evaluate([this.x0(), this.y0(),
-                                         this.x1(), this.y1()], valuation)
+        const [x0, y0, x1, y1] = evaluate(exprs.slice(2), valuation)
         const r2 = r * r
         if ((x - x0) * (x - x0) + (y - y0) * (y - y0) < r2) {
             // too near x0, y0
@@ -6044,6 +6061,17 @@ class Connector extends Graphic {
         }
         return this
     }
+    // The expressions needed to find where this connector meets object o under
+    // the current connection style. They are built once per object and reused,
+    // so that rendering does not construct new expressions every frame.
+    endpointExprs(o) {
+        if (!this.endpointExprCache) this.endpointExprCache = new Map()
+        const key = this.connectionStyle
+        let cache = this.endpointExprCache.get(o)
+        if (!cache) this.endpointExprCache.set(o, cache = {})
+        if (!cache[key]) cache[key] = key == 'magnet' ? o.connectionPts() : o.intersectionExprs()
+        return cache[key]
+    }
     render() {
         const figure = this.figure, ctx = figure.ctx
         let objs = this.objects,
@@ -6051,12 +6079,12 @@ class Connector extends Graphic {
         const pts = objs.map(o => evaluate([o.x(), o.y()]));
         switch (this.connectionStyle) {
             case 'magnet':
-                [ pts[0][0], pts[0][1] ] = objs[0].bestMagnetPt(pts[1][0], pts[1][1]);
-                [ pts[m][0], pts[m][1] ] = objs[m].bestMagnetPt(pts[m-1][0], pts[m-1][1]);
+                [ pts[0][0], pts[0][1] ] = objs[0].bestMagnetPt(pts[1][0], pts[1][1], undefined, this.endpointExprs(objs[0]));
+                [ pts[m][0], pts[m][1] ] = objs[m].bestMagnetPt(pts[m-1][0], pts[m-1][1], undefined, this.endpointExprs(objs[m]));
                 break
             case 'intersection':
-                [ pts[0][0], pts[0][1] ] = objs[0].intersectionPt(pts[1][0], pts[1][1]);
-                [ pts[m][0], pts[m][1] ] = objs[m].intersectionPt(pts[m-1][0], pts[m-1][1]);
+                [ pts[0][0], pts[0][1] ] = objs[0].intersectionPt(pts[1][0], pts[1][1], undefined, this.endpointExprs(objs[0]));
+                [ pts[m][0], pts[m][1] ] = objs[m].intersectionPt(pts[m-1][0], pts[m-1][1], undefined, this.endpointExprs(objs[m]));
                 break
         }
         const labelPosns = (this.labels && this.labels.length > 0)
