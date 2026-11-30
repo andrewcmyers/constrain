@@ -298,6 +298,7 @@ export class Figure {
     declare ctx: DrawingContext
     declare is_ready: boolean
     declare is_started: boolean
+    declare pendingStartFrame?: Frame
     declare time: number
     declare zoom: number
     declare zoomCheckInterval: number
@@ -1707,30 +1708,29 @@ export class Figure {
     ready() {
         this.ensureFrame()
         this.is_ready = true
-        if (this.is_started) this.start()
+        if (this.is_started) this.start(this.pendingStartFrame)
     }
 
-    // Request that this figure start rendering. If the figure
-    // is not ready to render, it will just set the is_started
-    // flag.
-    start() {
+    // Start rendering from the first frame, or show the end of settledFrame.
+    // If the figure is not ready, defer rendering until ready().
+    start(settledFrame?: Frame) {
         this.is_started = true
         if (!this.is_ready) {
+            this.pendingStartFrame = settledFrame
             console.log("Figure is not ready to render yet.")
             return
         }
+        delete this.pendingStartFrame
         this.ensureFrame()
-        this.currentFrame = this.Frames[0]
-        if (document.readyState == "complete") {
-            // console.log("Document is ready, starting first frame")
-            this.startCurrentFrame()
-        } else {
-            // console.log("Document is not ready, starting listener")
-            window.addEventListener('load', () => {
-                // console.log("Document loaded, starting frame")
-                this.startCurrentFrame()
-            })
+        const frame = settledFrame ?? this.Frames[0]
+        this.currentFrame = frame
+        const render = () => {
+            if (this.currentFrame !== frame || !this.is_started) return
+            if (settledFrame) this.renderCurrentFrameAtEnd()
+            else this.startCurrentFrame()
         }
+        if (document.readyState == "complete") render()
+        else window.addEventListener('load', render, {once: true})
     }
     // Clear this figure and move it back to unready status
     stop() {
@@ -1794,13 +1794,19 @@ export class Figure {
     }
 
     // Advance to the next frame, if any.
+    // With groupAutomaticFrames, skip frames that would start automatically.
     // Return true if there is a next frame to go to.
-    advance() {
+    advance(groupAutomaticFrames = false) {
         if (!this.is_ready) {
             console.log("Cannot advance unready figure")
             return
         }
-        const f = this.nextFrame()
+        let previous = this.currentFrame
+        let f = this.nextFrame()
+        while (groupAutomaticFrames && f?.autoAdvance && previous?.length > 0) {
+            previous = f
+            f = this.nextFrame(f)
+        }
         if (DEBUG && f) console.log("Advancing to frame " + f.name)
         if (f) {
             this.currentFrame = f
@@ -1827,19 +1833,33 @@ export class Figure {
     }
 
     // Rewind to the previous frame, if any.
+    // With groupAutomaticFrames, show the final state of the previous group
+    // of frames that play together after one advance.
     // Return true if there is a previous frame to go to.
-    rewind() {
+    rewind(groupAutomaticFrames = false) {
         if (!this.is_ready) {
             console.log("Cannot rewind unready figure")
         }
-        const f = this.prevFrame()
-        if (f) {
-            this.currentFrame = f
-            this.startCurrentFrame()
-            return true
-        } else {
-            return false
+        let current = this.currentFrame
+        let f = this.prevFrame()
+        while (groupAutomaticFrames && f?.length > 0 && current.autoAdvance) {
+            current = f
+            f = this.prevFrame(f)
         }
+        if (!f) return false
+
+        this.currentFrame = f
+        if (groupAutomaticFrames) this.renderCurrentFrameAtEnd()
+        else this.startCurrentFrame()
+        return true
+    }
+
+    private renderCurrentFrameAtEnd() {
+        this.stopTimer()
+        this.abortBackgroundSolve()
+        this.currentTime = this.renderTime = 1
+        delete this.components
+        this.renderFrame(false)
     }
 
 // Stage management. The constraint problem of a figure is broken into a

@@ -1,202 +1,167 @@
-// Figures can be fragments or regular components.
-// In the latter case, the frames of the figure happen
-// with the Reveal fragments.
-// In the former case, the entire figure happens between
-// Reveal fragments.
+"use strict"
+
+// Figures can advance alongside Reveal fragments or occupy a fragment of their own.
 var ConstrainReveal = function() {
 
-    let currentFigure = null, slideFigures = []
+    let initialized = false
+    let slideFigures = []
 
-    const Figures = Constrain.Figures
+    /// Stop figures that left the slide and start figures that entered it.
+    function updateSlide() {
+        const previous = slideFigures
+        const slide = Reveal.getCurrentSlide()
+        slideFigures = slide
+            ? Array.from(slide.querySelectorAll("canvas")).flatMap(canvas => Constrain.Figures.filter(f => f.canvas === canvas))
+            : []
 
-    function newSlideHook(e) {
-        // console.log("new slide hook: " + e.type)
-        currentFigure = null
-        const slide = Reveal.getCurrentSlide() 
-        canvases = slide.querySelectorAll('canvas')
-        slideFigures.forEach(f => f.endCurrentFrame())
-        slideFigures = []
-        for (let i = 0; i < canvases.length; i++) {
-            for (let j = 0; j < Figures.length; j++) {
-                if (Figures[j].canvas == canvases[i]) {
-                    slideFigures.push(Figures[j])
-                    Figures[j].start()
-                }
+        for (const figure of previous) {
+            if (!slideFigures.includes(figure)) {
+                figure.endCurrentFrame()
+                figure.stopTimer()
             }
         }
-        // console.log(Figures.length + " figures")
-        // console.log(slideFigures.length + " figures on this slide")
-    }
-
-    function hasClass(elem, cls) {
-        return elem.classList.contains(cls)
-    }
-
-    function fragmentFigure(fig) {
-        return hasClass(fig.canvas, "fragment")
-    }
-
-// Whether a figure is ready to be advanced
-    function activeFigure(fig) {
-        const ff = fragmentFigure(fig)
-        if (!ff && !fig.isComplete()) return true
-        if (ff && hasClass(fig.canvas, "current-fragment") && !fig.isComplete()) return true
-        return false
-    }
-
-// Whether a figure is ready to be rewound (must be visible and not on first frame)
-    function rewindableFigure(fig) {
-        const ff = fragmentFigure(fig)
-        if (!ff && !fig.isReset()) return true
-        if (ff && hasClass(fig.canvas, "current-fragment") && !fig.isReset()) return true
-        return false
-    }
-
-// Whether some fragment is ready to be advanced
-    function activeFragment() {
-        let r = false
-        slideFigures.forEach(fig => {
-            const active = (activeFigure(fig) && fragmentFigure(fig))
-            if (active) { console.log("a figure is active: "); console.log(fig) }
-            r = r || active
-        })
-        return r
-    }
-
-    // Advance all figures in active fragments.
-    // Return true if any figure advanced.
-    function advanceActiveFragments() {
-        // console.log("advancing active fragments")
-        let sawFragment = false, advanced = false
-        slideFigures.forEach(f => {
-            if (fragmentFigure(f) && activeFigure(f)) {
-                if (f.advance()) advanced = true
-                console.log("advanced to frame " + f.currentFrame.index)
-            }
-        })
-        return advanced
-    }
-
-    function advanceNonFragments() {
-        slideFigures.forEach(f => {
-            if (!fragmentFigure(f) && !f.isComplete()) {
-                f.advance()
-            }
-        })
-    }
-
-    function rewindNonFragments() {
-        slideFigures.forEach(f => {
-            if (!fragmentFigure(f) && !f.isReset()) {
-                f.rewind()
-            }
-        })
-    }
-
-    function completeNonFragments() {
-        slideFigures.forEach(f => {
-            if (!fragmentFigure(f) && !f.isComplete()) {
-                f.reset()
-                f.complete()
-            }
-        })
-    }
-
-    function rewindableFragment() {
-        let r = false
-        slideFigures.forEach(fig => {
-            const cond = (rewindableFigure(fig) && fragmentFigure(fig))
-            if (cond) { console.log("a figure can be rewound: "); console.log(fig) }
-            r = r || cond
-        })
-        return r
-    }
-
-    // Rewind all figures in active fragments.
-    // Return true if any figure rewound.
-    function rewindActiveFragments() {
-        let rewound = false
-        slideFigures.forEach(f =>  {
-            if (fragmentFigure(f) && rewindableFigure(f)) {
-                if (f.rewind()) rewound = true
-                console.log("rewound to frame " + f.currentFrame.index)
-            }
-        })
-        return rewound
-    }
-
-    function completeActiveFragments() {
-        slideFigures.forEach(f => {if (fragmentFigure(f) && activeFigure(f)) f.complete()})
-    }
-
-    function resetActiveFragments() {
-        slideFigures.forEach(f => {if (fragmentFigure(f) && rewindableFigure(f)) f.reset()})
-    }
-
-    return {
-        initialize: function(dir) {
-            if (!dir) dir = '.'
-            Reveal.initialize({
-                    slideNumber: dir.slideNumber || false,
-                    history: dir.history || true,
-                    controls: dir.controls || false,
-                    progress: dir.progress || false,
-                    center: dir.center || false,
-                    margin: dir.margin || 0,
-
-
-                    // More info https://github.com/hakimel/reveal.js#dependencies
-                    dependencies: [
-                            { src: dir + '/reveal.js/plugin/markdown/marked.js' },
-                            { src: dir + '/reveal.js/plugin/markdown/markdown.js' },
-                            { src: dir + '/reveal.js/plugin/notes/notes.js', async: true }
-                    ],
-
-                    keyboard: {
-                        // override N and P to jump by whole slides
-                        78: function() {
-                            if (!Reveal.isLastSlide())
-                                Reveal.slide(Reveal.getIndices().h + 1,
-                                            Reveal.getIndices().v, 0);
-                        },
-                        80: function() {
-                            if (!Reveal.isFirstSlide())
-                                Reveal.slide(Reveal.getIndices().h - 1,
-                                                Reveal.getIndices().v, 0);
-                        }
-                    },
-                    width: dir.width || 1024,
-                    height: dir.heigth || 768
-            });
-
-            Reveal.addEventListener( 'slidechanged', newSlideHook);
-            Reveal.addEventListener( 'ready', newSlideHook);
-
-            const reveal_next = Reveal.navigateNext,
-                  reveal_right = Reveal.navigateRight,
-                  reveal_left = Reveal.navigateLeft,
-                  reveal_prev = Reveal.navigatePrev
-
-            Reveal.navigateNext = function() {
-                if (!activeFragment()) {
-                    completeActiveFragments()
-                    advanceNonFragments()
-                    reveal_next.call(this)
-                } else {
-                    if (!advanceActiveFragments()) reveal_next.call(this)
-                }
-            }
-            Reveal.navigatePrev = function() {
-                if (!rewindableFragment()) {
-                    reveal_prev.call(this)
-                } else {
-                    if (!rewindActiveFragments()) reveal_prev.call(this)
-                }
-            }
-            Reveal.navigateRight = Reveal.navigateNext
-            Reveal.navigateLeft = Reveal.navigatePrev
-
-            Constrain.autoResize()
+        const visibleSteps = visibleFragmentSteps(slide)
+        for (const figure of slideFigures) {
+            if (!previous.includes(figure)) startFigure(figure, visibleSteps)
         }
     }
+
+    function visibleFragmentSteps(slide) {
+            return new Set(Array.from(slide?.querySelectorAll(".fragment.visible") ?? [], fragment =>
+            fragment.getAttribute("data-fragment-index") ?? fragment)).size
+    }
+
+    /// Start a figure at the state already shown by the slide's fragments.
+    function startFigure(figure, visibleSteps) {
+        if (isFragment(figure)) {
+            const finalFrame = figure.canvas.classList.contains("visible")
+                ? figure.Frames[figure.Frames.length - 1]
+                : undefined
+            figure.start(finalFrame)
+            return
+        }
+        figure.start(visibleSteps > 0 ? frameAtStep(figure, visibleSteps) : undefined)
+    }
+
+    function frameAtStep(figure, steps) {
+        let frame = figure.Frames[0]
+        for (const next of figure.Frames.slice(1)) {
+            if (!next.autoAdvance || frame.length <= 0) {
+                if (steps === 0) break
+                steps--
+            }
+            frame = next
+        }
+        return frame
+    }
+
+    function isFragment(figure) {
+        return figure.canvas.classList.contains("fragment")
+    }
+
+    /// Move the eligible figures and report whether a fragment handled navigation.
+    function moveFigures(action) {
+        const previousStep = action === "rewind" ? visibleFragmentSteps(Reveal.getCurrentSlide()) - 1 : -1
+        const eligible = slideFigures.filter(figure => {
+            if (!figure.currentFrame) return false
+            if (isFragment(figure) && !figure.canvas.classList.contains("current-fragment")) return false
+            if (action === "advance") return !figure.isComplete()
+            // A slide can have more Reveal steps than a regular figure has frame groups.
+            if (!isFragment(figure) && previousStep >= 0 && figure.currentFrame === frameAtStep(figure, previousStep)) {
+                return false
+            }
+            return !figure.isReset()
+        })
+        // One Reveal step includes any frames that play automatically.
+        const fragments = eligible.filter(isFragment)
+        if (fragments.length === 0) {
+            for (const figure of eligible) figure[action](true)
+            return false
+        }
+
+        let moved = false
+        for (const figure of fragments) {
+            if (figure[action](true)) moved = true
+        }
+        return moved
+    }
+
+    /// Initialize the bundled Reveal.js and connect it to the figures on each slide.
+    function initialize(options) {
+        if (initialized) return
+
+        const settings = typeof options === "string" ? {directory: options} : options ?? {}
+        const directory = settings.directory || "."
+        const pluginPath = directory.replace(/\/$/, "") + "/reveal.js/plugin"
+        const left = Reveal.navigateLeft.bind(Reveal)
+        const right = Reveal.navigateRight.bind(Reveal)
+
+        // The bundled Reveal calls its internal left-navigation function for these keys.
+        function rewindFromKeyboard(event) {
+            if (event.ctrlKey || event.metaKey) {
+                Reveal.slide(0)
+            } else if (Reveal.isOverview()) {
+                left()
+            } else if (Reveal.getConfig().navigationMode === "linear") {
+                Reveal.navigatePrev()
+            } else {
+                Reveal.left()
+            }
+        }
+
+        Reveal.initialize({
+            slideNumber: settings.slideNumber ?? false,
+            history: settings.history ?? true,
+            controls: settings.controls ?? false,
+            progress: settings.progress ?? false,
+            center: settings.center ?? false,
+            margin: settings.margin ?? 0,
+            width: settings.width ?? 1024,
+            height: settings.height ?? settings.heigth ?? 768,
+            dependencies: [
+                {src: pluginPath + "/markdown/marked.js"},
+                {src: pluginPath + "/markdown/markdown.js"},
+                {src: pluginPath + "/notes/notes.js", async: true},
+            ],
+            keyboard: {
+                37: rewindFromKeyboard,
+                72: rewindFromKeyboard,
+                // N and P jump by whole slides.
+                78: () => {
+                    if (Reveal.isLastSlide()) return
+                    const {h, v} = Reveal.getIndices()
+                    Reveal.slide(h + 1, v, 0)
+                },
+                80: () => {
+                    if (Reveal.isFirstSlide()) return
+                    const {h, v} = Reveal.getIndices()
+                    Reveal.slide(h - 1, v, 0)
+                },
+            },
+        })
+
+        const next = Reveal.navigateNext.bind(Reveal)
+        const previous = Reveal.navigatePrev.bind(Reveal)
+        Reveal.navigateNext = Reveal.navigateRight = Reveal.next = () => {
+            if (!moveFigures("advance")) next()
+        }
+        Reveal.navigatePrev = Reveal.navigateLeft = Reveal.prev = () => {
+            if (!moveFigures("rewind")) previous()
+        }
+
+        Reveal.right = () => {
+            if (!moveFigures("advance")) right()
+        }
+        Reveal.left = () => {
+            if (!moveFigures("rewind")) left()
+        }
+
+        Reveal.addEventListener("slidechanged", updateSlide)
+        Reveal.addEventListener("ready", updateSlide)
+        updateSlide()
+        Constrain.autoResize()
+        initialized = true
+    }
+
+    return {initialize}
 }()

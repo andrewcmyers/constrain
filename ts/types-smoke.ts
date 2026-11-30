@@ -70,3 +70,9 @@ const inlineFormula = figure.mathJax('x+y', false)
 const formulaSVG: SVGSVGElement = inlineFormula.img.svgSource
 // @ts-expect-error The display setting is a boolean
 figure.mathJax('x+y', 'inline')
+
+const deckOptions: ConstrainReveal.Options = {directory: '..', width: 960, height: 640, history: false}
+ConstrainReveal.initialize(deckOptions)
+ConstrainReveal.initialize('..')
+// @ts-expect-error The slide height is a number or a CSS size
+ConstrainReveal.initialize({height: false})

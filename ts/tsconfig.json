@@ -19,6 +19,7 @@
     "constrain-pdf.ts",
     "constrain-sorting.ts",
     "constrain-trees.ts",
-    "constrain-mathjax.ts"
+    "constrain-mathjax.ts",
+    "constrain-reveal.ts"
   ]
 }

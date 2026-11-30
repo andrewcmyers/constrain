@@ -1,6 +1,6 @@
 # Constrain in TypeScript
 
-This directory contains the TypeScript implementation of the core library and its PDF, sorting, tree, and MathJax extensions. See the [reference manual](../doc/index.html) for the figure API.
+This directory contains the TypeScript implementation of the core library and its PDF, sorting, tree, MathJax, and Reveal.js extensions. See the [reference manual](../doc/index.html) for the figure API.
 
 From the repository root, build with TypeScript 5.6 or later.
 
@@ -8,7 +8,7 @@ From the repository root, build with TypeScript 5.6 or later.
 tsc -p ts
 ```
 
-The build writes `constrain.js`, `constrain-pdf.js`, `constrain-sorting.js`, `constrain-trees.js`, `constrain-mathjax.js`, and their declarations to `ts/dist`. To use the generated JavaScript in a browser, load Numeric.js first, then the generated script. The script provides the same global `Constrain` object as the original. Load any JavaScript extensions after it.
+The build writes the core and extension scripts and their declarations to `ts/dist`. To use the generated JavaScript in a browser, load Numeric.js first, then the generated script. The script provides the same global `Constrain` object as the original. Load any JavaScript extensions after it.
 
 Include `ts/dist/constrain.d.ts` in your TypeScript project's inputs to use the typed global.
 
@@ -47,6 +47,12 @@ Load `ts/dist/constrain-mathjax.js` after the core script. Include its declarati
 
 The formula uses the figure's current font size. For vector PDF output, load jsPDF and svg2pdf.js as described above. For a browser check, use the compiled core and MathJax scripts in a copy of [the MathJax example](../tests/mathjax.html).
 
+## Reveal.js presentations
+
+Load `ts/dist/constrain-reveal.js` after the core script and the bundled `reveal.js/js/reveal.js`. Create your figures and then call `ConstrainReveal.initialize()`. Include `ts/dist/constrain-reveal.d.ts` for TypeScript callers.
+
+The initializer accepts a directory path or an options object. In a presentation under `examples/`, use `ConstrainReveal.initialize({directory: "..", history: false, width: 960, height: 640})` to resolve the bundled plugins from the repository root and set the deck dimensions. With no path supplied, plugins are resolved relative to the presentation. For a browser check, use the compiled scripts in a copy of [the Reveal demo](../examples/reveal-demo.html).
+
 ## Checks
 
 To compare the TypeScript build with the JavaScript original and check the generated declarations, run the following from the repository root after building.
@@ -57,5 +63,6 @@ node ts/pdf-smoke.cjs
 node ts/sorting-smoke.cjs
 node ts/trees-smoke.cjs
 node ts/mathjax-smoke.cjs
+node ts/reveal-smoke.cjs
 tsc --noEmit --strict --target ES2020 ts/dist/constrain.d.ts ts/dist/constrain-*.d.ts ts/types-smoke.ts
 ```

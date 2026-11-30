@@ -28,7 +28,7 @@ function run(core, checkPortRegressions = false) {
     const sandbox = vm.createContext({
         console,
         HTMLCanvasElement: Canvas,
-        document: {getElementById: name => name === canvas.id ? canvas : null},
+        document: {readyState: 'complete', getElementById: name => name === canvas.id ? canvas : null},
         setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
         window: {
             getComputedStyle: () => ({backgroundColor: '#fff'}),
@@ -65,6 +65,53 @@ function run(core, checkPortRegressions = false) {
             gradients: Constrain.evaluate(new Constrain.Times(3, 4), [0], true)
         })
     `, sandbox)
+    const navigation = vm.runInContext(`
+        const timed = new Constrain.Figure("figure")
+        const [start, manual, automatic, last] = timed.addFrame("start", "manual", "automatic", "last")
+        manual.setLength(1000)
+        automatic.setLength(1000).setAutoAdvance(true)
+        last.setLength(1000)
+        timed.renderFrame = () => {}
+        timed.ready()
+        timed.currentFrame = start
+        const state = () => [timed.currentFrame.name, timed.currentTime, timed.interval !== undefined]
+        const steps = []
+        timed.advance(true)
+        steps.push(state())
+        timed.endCurrentFrame()
+        steps.push(state())
+        timed.endCurrentFrame()
+        timed.advance(true)
+        steps.push(state())
+        timed.rewind(true)
+        steps.push(state())
+        timed.rewind(true)
+        steps.push(state())
+        timed.advance(true)
+        timed.advance(true)
+        steps.push(state())
+        timed.rewind()
+        steps.push(state())
+        timed.start()
+        timed.stop()
+        timed.start(last)
+        timed.ready()
+        steps.push(state())
+        timed.start()
+        steps.push(state())
+        JSON.stringify(steps)
+    `, sandbox)
+    assert.deepEqual(JSON.parse(navigation), [
+        ['manual', 0, true],
+        ['automatic', 0, true],
+        ['last', 0, true],
+        ['automatic', 1, false],
+        ['start', 1, false],
+        ['last', 0, true],
+        ['automatic', 0, true],
+        ['last', 1, false],
+        ['start', 0, false],
+    ])
     if (checkPortRegressions) {
         const solution = vm.runInContext(`
             Constrain.uncmin(Constrain.UNCMIN_BFGS, ([x], doGrad) => {
