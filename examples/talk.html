@@ -6,7 +6,7 @@
 
     <title>A Short talk about Constrain</title>
 
-    <link rel="stylesheet" href="../reveal.js/css/reveal.css">
+    <link rel="stylesheet" href="../reveal.js/dist/reveal.css">
     <link rel="stylesheet" href="andru.css">
 
     <style>
@@ -17,7 +17,7 @@
         /* #fig1 { background-color: #eef;  } */
         section {width: 1024px; height:768px}
         kbd {font-size: 90%; color: #468}
-        pre {background-color: #efd; color: #236}
+        .reveal pre {background-color: #efd; color: #236; padding: 0; margin: 0px; font-size: 55%}
         .slides {background-color: white}
     </style>
     <script src="../numeric-1.2.6.js"></script>
@@ -312,7 +312,7 @@ fig = new Figure("canv1")</pre>
 with (fig) {
   s = square()<span class=fragment>.setFillStyle("yellow")</span><span class=fragment>.setLineWidth(3)</span></pre>
             <li class=fragment>Graphical objects introduce variables for their position:
-            <ul style="font-size: 75%">
+            <ul style="font-size: 65%">
                <li><kbd>.x()</kbd> : x position (min/max: <kbd>.x0(), .x1()</kbd></li>
                <li><kbd>.y()</kbd> : y position (min/max: <kbd>.y0(), .y1()</kbd></li>
                <li><kbd>.w()</kbd> : width, <kbd>.h()</kbd> : height</li>
@@ -328,13 +328,13 @@ with (fig) {
             <pre>
   let t = ellipse().setFillStyle("#8f8")
   align("abut", "top bottom", s, hspace(100), t)
-  align("right", "none", t, canvasRect()) <i>// t.x1 == canvas.x1</i>
-            </pre></li>
+  align("right", "none", t, canvasRect()) <i>// t.x1 == canvas.x1</i></pre></li>
 
             <canvas id="programming"></canvas>
             <script>
-              let fig4 = new Constrain.Figure("programming")
+              const fig4 = new Constrain.Figure("programming")
               with (fig4) {
+                align("LR", "TB", rectangle().setFillStyle(null), margin())
                 let [f0, f1, f2, f3, _] = addFrame("start", "square", "yellow", "thick", "x")
                 let f4 = addFrame("constraints").setLength(500)
                 let f5 = addFrame("f5")
@@ -572,11 +572,11 @@ fig3.addFrame()
           </section>
         </div> <!-- end of slides -->
 
-        <script src="../reveal.js/js/reveal.js"></script>
+        <script src="../reveal.js/dist/reveal.js"></script>
         <script src="../constrain-reveal.js"></script>
         <script>
             // Set up figures
-            ConstrainReveal.initialize()
+            ConstrainReveal.initialize("..")
         </script>
 </body>
 </html>

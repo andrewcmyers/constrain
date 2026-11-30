@@ -2258,10 +2258,12 @@ changes between the last operation and the current one.
 
 <h2>Reveal.js integration</h2>
 <p>
-To use Constrain with Reveal.js, the script <kbd>constrain-reveal.js</kbd>
-should be included in the presentation. It relies on some hooks being added to
-Reveal, so you must also use the version of Reveal.js that comes with
-Constrain.
+Load <kbd>reveal.js/dist/reveal.css</kbd>, <kbd>reveal.js/dist/reveal.js</kbd>,
+and <kbd>constrain-reveal.js</kbd> in the presentation. After creating the figures,
+call <kbd>ConstrainReveal.initialize()</kbd>. If the presentation is in a
+subdirectory, pass the path to the directory containing the <kbd>reveal.js</kbd>
+submodule, for example <kbd>ConstrainReveal.initialize("..")</kbd>. This path
+locates the Markdown and speaker notes plugins. Constrain uses upstream Reveal.js 6.
 </p>
 
 <h2>Acknowledgments</h2>

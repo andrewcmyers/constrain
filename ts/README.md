@@ -49,7 +49,7 @@ The formula uses the figure's current font size. For vector PDF output, load jsP
 
 ## Reveal.js presentations
 
-Load `ts/dist/constrain-reveal.js` after the core script and the bundled `reveal.js/js/reveal.js`. Create your figures and then call `ConstrainReveal.initialize()`. Include `ts/dist/constrain-reveal.d.ts` for TypeScript callers.
+Load `ts/dist/constrain-reveal.js` after the core script and the bundled upstream Reveal.js 6 script `reveal.js/dist/reveal.js`. Create your figures and then call `ConstrainReveal.initialize()`. Include `ts/dist/constrain-reveal.d.ts` for TypeScript callers.
 
 The initializer accepts a directory path or an options object. In a presentation under `examples/`, use `ConstrainReveal.initialize({directory: "..", history: false, width: 960, height: 640})` to resolve the bundled plugins from the repository root and set the deck dimensions. With no path supplied, plugins are resolved relative to the presentation. For a browser check, use the compiled scripts in a copy of [the Reveal demo](../examples/reveal-demo.html).
 

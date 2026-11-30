@@ -25,11 +25,15 @@ function run(core, checkPortRegressions = false) {
         getBoundingClientRect() { return {width: 300, height: 200, left: 0, top: 0} }
     }
     const canvas = new Canvas()
+    const retries = new Map()
+    let nextTimer = 0
     const sandbox = vm.createContext({
         console,
         HTMLCanvasElement: Canvas,
         document: {readyState: 'complete', getElementById: name => name === canvas.id ? canvas : null},
-        setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
+        setTimeout(callback) { retries.set(++nextTimer, callback); return nextTimer },
+        clearTimeout(id) { retries.delete(id) },
+        setInterval: () => 0, clearInterval: () => {},
         window: {
             getComputedStyle: () => ({backgroundColor: '#fff'}),
             addEventListener() {},
@@ -112,6 +116,23 @@ function run(core, checkPortRegressions = false) {
         ['last', 1, false],
         ['start', 0, false],
     ])
+    vm.runInContext(`
+        const incremental = new Constrain.Figure("figure")
+        const a = new Constrain.Variable(incremental, "first")
+        const b = new Constrain.Variable(incremental, "second")
+        incremental.costEqual(1, incremental.times(a, a), 4)
+        incremental.costEqual(1, incremental.times(b, b), 9)
+        incremental.output(a, () => {})
+        incremental.output(b, () => {})
+        incremental.registerCallback(new Constrain.SolverCallback("yield immediately", () => true))
+        incremental.start()
+    `, sandbox)
+    assert.equal(vm.runInContext('a.renderValue !== undefined && b.renderValue !== undefined', sandbox), true)
+    assert.equal(retries.size, 1)
+    vm.runInContext('incremental.renderFrame(false)', sandbox)
+    assert.equal(retries.size, 1)
+    vm.runInContext('incremental.stopTimer()', sandbox)
+    assert.equal(retries.size, 0)
     if (checkPortRegressions) {
         const solution = vm.runInContext(`
             Constrain.uncmin(Constrain.UNCMIN_BFGS, ([x], doGrad) => {

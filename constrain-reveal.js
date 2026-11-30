@@ -7,9 +7,9 @@ var ConstrainReveal = function() {
     let slideFigures = []
 
     /// Stop figures that left the slide and start figures that entered it.
-    function updateSlide() {
+    function updateSlide(deck) {
         const previous = slideFigures
-        const slide = Reveal.getCurrentSlide()
+        const slide = deck.getCurrentSlide()
         slideFigures = slide
             ? Array.from(slide.querySelectorAll("canvas")).flatMap(canvas => Constrain.Figures.filter(f => f.canvas === canvas))
             : []
@@ -27,7 +27,7 @@ var ConstrainReveal = function() {
     }
 
     function visibleFragmentSteps(slide) {
-            return new Set(Array.from(slide?.querySelectorAll(".fragment.visible") ?? [], fragment =>
+        return new Set(Array.from(slide?.querySelectorAll(".fragment.visible") ?? [], fragment =>
             fragment.getAttribute("data-fragment-index") ?? fragment)).size
     }
 
@@ -60,8 +60,8 @@ var ConstrainReveal = function() {
     }
 
     /// Move the eligible figures and report whether a fragment handled navigation.
-    function moveFigures(action) {
-        const previousStep = action === "rewind" ? visibleFragmentSteps(Reveal.getCurrentSlide()) - 1 : -1
+    function moveFigures(deck, action) {
+        const previousStep = action === "rewind" ? visibleFragmentSteps(deck.getCurrentSlide()) - 1 : -1
         const eligible = slideFigures.filter(figure => {
             if (!figure.currentFrame) return false
             if (isFragment(figure) && !figure.canvas.classList.contains("current-fragment")) return false
@@ -86,29 +86,56 @@ var ConstrainReveal = function() {
         return moved
     }
 
-    /// Initialize the bundled Reveal.js and connect it to the figures on each slide.
+    // Reveal passes the live deck to plugins. Its browser global holds a copy
+    // of the API, so install the hooks on both.
+    const figureNavigation = {
+        id: "constrain",
+        init(deck) {
+            const directions = [
+                ["prev", "navigatePrev"], ["next", "navigateNext"],
+                ["left", "navigateLeft"], ["right", "navigateRight"],
+                ["up", "navigateUp"], ["down", "navigateDown"],
+            ]
+            for (const [direction, alias] of directions) {
+                const navigate = deck[direction].bind(deck)
+                const wrapped = options => {
+                    if (!options?.skipFragments && !deck.isOverview() && !deck.isScrollView()) {
+                        const rtl = deck.getConfig().rtl
+                        const forward = direction === "next" || direction === "down" ||
+                            (direction === "left" && rtl) || (direction === "right" && !rtl)
+                        if (moveFigures(deck, forward ? "advance" : "rewind")) return
+                    }
+                    navigate(options)
+                }
+                Reveal[direction] = Reveal[alias] = deck[direction] = deck[alias] = wrapped
+            }
+
+            deck.on("slidechanged", () => updateSlide(deck))
+            deck.on("ready", () => updateSlide(deck))
+            let resizePending = false
+            window.addEventListener("resize", () => {
+                if (resizePending) return
+                resizePending = true
+                setTimeout(() => {
+                    resizePending = false
+                    for (const figure of slideFigures) {
+                        if (figure.currentFrame && figure.canvas.offsetWidth > 0 && figure.canvas.offsetHeight > 0) {
+                            figure.renderFrame(false)
+                        }
+                    }
+                }, 1000/Constrain.Figure_defaults.FRAMERATE)
+            })
+        },
+    }
+
+    /// Initialize Reveal.js and connect it to the figures on each slide.
     function initialize(options) {
         if (initialized) return
+        initialized = true
 
         const settings = typeof options === "string" ? {directory: options} : options ?? {}
         const directory = settings.directory || "."
-        const pluginPath = directory.replace(/\/$/, "") + "/reveal.js/plugin"
-        const left = Reveal.navigateLeft.bind(Reveal)
-        const right = Reveal.navigateRight.bind(Reveal)
-
-        // The bundled Reveal calls its internal left-navigation function for these keys.
-        function rewindFromKeyboard(event) {
-            if (event.ctrlKey || event.metaKey) {
-                Reveal.slide(0)
-            } else if (Reveal.isOverview()) {
-                left()
-            } else if (Reveal.getConfig().navigationMode === "linear") {
-                Reveal.navigatePrev()
-            } else {
-                Reveal.left()
-            }
-        }
-
+        const pluginPath = directory.replace(/\/$/, "") + "/reveal.js/dist/plugin"
         Reveal.initialize({
             slideNumber: settings.slideNumber ?? false,
             history: settings.history ?? true,
@@ -116,16 +143,20 @@ var ConstrainReveal = function() {
             progress: settings.progress ?? false,
             center: settings.center ?? false,
             margin: settings.margin ?? 0,
+            scrollActivationWidth: 0,
             width: settings.width ?? 1024,
             height: settings.height ?? settings.heigth ?? 768,
+            plugins: [figureNavigation],
             dependencies: [
-                {src: pluginPath + "/markdown/marked.js"},
-                {src: pluginPath + "/markdown/markdown.js"},
-                {src: pluginPath + "/notes/notes.js", async: true},
+                {src: pluginPath + "/markdown.js", callback: () => {
+                    if (typeof RevealMarkdown !== "undefined") Reveal.registerPlugin(RevealMarkdown)
+                }},
+                {src: pluginPath + "/notes.js", callback: () => {
+                    if (typeof RevealNotes !== "undefined") Reveal.registerPlugin(RevealNotes)
+                }},
             ],
+            autoSlideMethod: () => Reveal.next(),
             keyboard: {
-                37: rewindFromKeyboard,
-                72: rewindFromKeyboard,
                 // N and P jump by whole slides.
                 78: () => {
                     if (Reveal.isLastSlide()) return
@@ -139,28 +170,6 @@ var ConstrainReveal = function() {
                 },
             },
         })
-
-        const next = Reveal.navigateNext.bind(Reveal)
-        const previous = Reveal.navigatePrev.bind(Reveal)
-        Reveal.navigateNext = Reveal.navigateRight = Reveal.next = () => {
-            if (!moveFigures("advance")) next()
-        }
-        Reveal.navigatePrev = Reveal.navigateLeft = Reveal.prev = () => {
-            if (!moveFigures("rewind")) previous()
-        }
-
-        Reveal.right = () => {
-            if (!moveFigures("advance")) right()
-        }
-        Reveal.left = () => {
-            if (!moveFigures("rewind")) left()
-        }
-
-        Reveal.addEventListener("slidechanged", updateSlide)
-        Reveal.addEventListener("ready", updateSlide)
-        updateSlide()
-        Constrain.autoResize()
-        initialized = true
     }
 
     return {initialize}

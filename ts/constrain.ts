@@ -302,6 +302,7 @@ export class Figure {
     declare time: number
     declare zoom: number
     declare zoomCheckInterval: number
+    declare renderRetry?: ReturnType<typeof setTimeout>
     declare zoomTimer: ReturnType<typeof setInterval>
     declare currentFrame: Frame
     declare frameRate: number
@@ -1067,8 +1068,9 @@ export class Figure {
         return components
     }
     // compute a valuation to solve constraints within tolerance tol
-    updateValuation(tol: number, incremental?: boolean) {
+    updateValuation(tol: number, incremental?: boolean, renderIntermediate = false) {
       let solution: ReturnType<Figure["minimizeConstraintLoss"]>, figure = this
+      let solved = true
       if (PROFILE_EVALUATIONS) evaluations = 0
       this.totalIterations = 0
       if (!this.components) this.components = []
@@ -1100,7 +1102,14 @@ export class Figure {
             }
             solution = this.minimizeConstraintLoss(this.currentValuation, tol, component.invHessian)
             if (solution[3]) this.totalIterations += solution[3]
-            if (!solution[1]) return false
+            if (!solution[1]) {
+                if (!renderIntermediate) return false
+                solved = false
+                this.invalidateCachedExprs(this.activeVariables)
+                this.activeVariables.forEach((variable, index) => {
+                    variable.solutionValue = solution[0][index]
+                })
+            }
             component.invHessian = solution[2]
             this.postMinActions.forEach(solver => solver(solution[0]))
 
@@ -1136,7 +1145,7 @@ export class Figure {
         }
        }
       }
-      return true
+      return solved
     }
 
     recordUpdatedValuation(accuracy: number) {
@@ -1463,11 +1472,12 @@ export class Figure {
             return true
         }
         if (!animating) {
+            this.stopRenderRetry()
             this.setupCanvas()
             this.Graphs.forEach(g => g.setupHints())
             const t0 = new Date().getTime()
             figure.realTime = 0
-            const solved = this.updateValuation(this.solutionAccuracy(false))
+            const solved = this.updateValuation(this.solutionAccuracy(false), false, true)
             if (!figure.avgSolveTime) figure.avgSolveTime = new Date().getTime() - t0
             this.unnumberVariables()
             const valuation = this.recordValuation(true)
@@ -1479,7 +1489,7 @@ export class Figure {
                 callback(value)
             }
             if (!solved) { // animating solution
-                setTimeout(() => this.renderFrame(false), 16)
+                this.renderRetry = setTimeout(() => this.renderFrame(false), 16)
             }
             this.clearCanvas()
             this.renderFromValues()
@@ -2004,7 +2014,15 @@ export class Figure {
         }
     }
 
+    private stopRenderRetry() {
+        if (this.renderRetry !== undefined) {
+            clearTimeout(this.renderRetry)
+            delete this.renderRetry
+        }
+    }
+
     stopTimer() {
+        this.stopRenderRetry()
         if (this.interval !== undefined) {
             clearInterval(this.interval)
             delete this.interval
