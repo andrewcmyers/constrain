@@ -84,8 +84,9 @@ const {dot, sub, add, tensor, div, sqrt, mul, transpose, all, isFinite, neg} = n
 function wrongSizedInvHessian(algorithm, nvars, invHessian) {
   switch (algorithm) {
     case UNCMIN_BFGS:
-    case UNCMIN_DFP: return nvars != invHessian.length
-    case UNCMIN_LBFGS: return nvars != invHessian.y_hist[0].length
+    case UNCMIN_DFP: return !Array.isArray(invHessian) || nvars != invHessian.length
+    case UNCMIN_LBFGS: return Array.isArray(invHessian) ||
+                              (invHessian.hist > 0 && nvars != invHessian.y_hist[0].length)
     default: return false
   }
 }
@@ -2739,6 +2740,7 @@ function uncmin(algorithm, fg, x0, callback, options) {
         v = getZeros(n)
     }
     let hist, y_hist, s_hist, rho // L-BFGS
+    const lbfgsM = options.LBFGS_M || defaultMinimizationOptions.LBFGS_M
     if (algorithm == UNCMIN_LBFGS) {
         if (options.Hinv) {
             // console.log("Hinv = ", options.Hinv)
@@ -2849,27 +2851,39 @@ function uncmin(algorithm, fg, x0, callback, options) {
             case UNCMIN_DFP: {
                 y = sub(g1, g0)
                 const ys = dot(y, s)
-                const Hy = dot(H1, y),
-                    yHy = dot(y, Hy),
-                    t1 = mul(tensor(Hy, Hy), -1/yHy),
-                    t2 = mul(1/ys, tensor(s,s))
-                H1 = add(add(H1, t1), t2)
+                if (ys <= 0) {
+                    H1 = numeric.identity(n) // inverse Hessian looks broken, restart
+                    if (DEBUG_CONSTRAINTS) console.log("resetting inverse Hessian estimate")
+                } else {
+                    const Hy = dot(H1, y),
+                        yHy = dot(y, Hy),
+                        t1 = mul(tensor(Hy, Hy), -1/yHy),
+                        t2 = mul(1/ys, tensor(s,s))
+                    H1 = add(add(H1, t1), t2)
+                }
             }
             break
 
             case UNCMIN_LBFGS: {
                 y = sub(g1, g0)
+                const ys = dot(y, s)
+                if (ys <= 0) { // no positive curvature: history looks broken, restart
+                    s_hist = []; y_hist = []; rho = []; hist = 0
+                    if (DEBUG_CONSTRAINTS) console.log("resetting L-BFGS history")
+                    break
+                }
                 s_hist.push(s)
                 y_hist.push(y)
-                rho.push(1/dot(y, s))
+                rho.push(1/ys)
                 hist++
-                if (hist > options.LBFGS_M) {
+                if (hist > lbfgsM) {
                     s_hist.shift()
                     y_hist.shift()
                     rho.shift()
                     hist--
                 }
             }
+            break
 
             default: break
         }
